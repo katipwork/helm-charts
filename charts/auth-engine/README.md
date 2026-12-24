@@ -96,7 +96,7 @@ spec:
 - **The Secrets are `apply`'s own**, labelled `app.kubernetes.io/managed-by: auth-engine-apply`. A Secret of a declared name without that label refuses the whole file.
 - **Admission webhooks**: before it commits, `apply` sends each write of a Secret as a server-side dry run. Kubernetes refuses a dry run that matches an admission webhook whose `sideEffects` is not `None` or `NoneOnDryRun`, and `apply` then refuses the file.
 
-Helm reads your values before the file is made from them, so **quote strings that YAML 1.1 reads as something else**: an unquoted `yes`, `no`, `on` or `off` becomes `true` or `false`, and a number with a leading zero is read as octal. Numbers are numbers to Helm: `1.0` arrives as `1`, and an integer beyond 2^53 is rounded. **A key written twice is not refused**: `apply` refuses it, but Helm keeps the last one without a word, so `apply` never sees the first. A file in `existingConfigMap` reaches `apply` as you wrote it.
+Helm reads your values before the file is made from them, so **quote strings that YAML 1.1 reads as something else**: an unquoted `yes`, `no`, `on` or `off` becomes `true` or `false`, as a key too (quote `"no":`, Norwegian, under `message_templates`), and a number with a leading zero is read as octal. Numbers are numbers to Helm: `1.0` arrives as `1`, and an integer beyond 2^53 is rounded. **A key written twice is not refused**: `apply` refuses it, but Helm keeps the last one without a word, so `apply` never sees the first. A file in `existingConfigMap` reaches `apply` as you wrote it.
 
 ## On Argo CD, what starts a sync
 
