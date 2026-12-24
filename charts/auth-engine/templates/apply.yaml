@@ -1,0 +1,145 @@
+{{- include "auth-engine.validate" . }}
+{{- if include "auth-engine.declaresTenants" . }}
+{{- $name := printf "%s-apply" (include "auth-engine.fullname" .) }}
+{{/*
+`auth-engine apply` makes the Tenants match the file, in a Job after the one of
+migrate and before the pods change. What the Job needs that the release makes
+(the ConfigMap, and the ServiceAccount with its right to Secrets) are hooks of
+an earlier wave, so that the Job finds them on the first install too. Being
+hooks, they are not removed by helm uninstall, by an Argo CD prune or by
+emptying tenants.file.
+*/}}
+{{- if not .Values.tenants.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apply
+  annotations:
+    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
+data:
+  # toYaml drops the file's last newline. The comment ends the last value, so
+  # that a text that ends in empty lines keeps all of them.
+  tenants.yaml: |
+    {{- toYaml .Values.tenants.file | nindent 4 }}
+    # The end of tenants.file.
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apply
+  annotations:
+    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
+automountServiceAccountToken: false
+---
+# apply writes the keys a file declares into Secrets of this namespace. A Role
+# cannot be limited to names that only the file knows.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apply
+  annotations:
+    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apply
+  annotations:
+    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apply
+  annotations:
+    {{- include "auth-engine.applyHook" "1" | nindent 4 }}
+spec:
+  backoffLimit: {{ .Values.tenants.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.tenants.activeDeadlineSeconds }}
+  template:
+    metadata:
+      # A name of its own: the Service and the PodDisruptionBudget select the
+      # service's name, and neither is to count this pod.
+      labels:
+        app.kubernetes.io/name: {{ printf "%s-apply" (include "auth-engine.name" .) | trunc 63 | trimSuffix "-" }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: apply
+      {{- with .Values.tenants.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: apply
+          image: {{ include "auth-engine.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [apply, /etc/auth-engine/tenants.yaml]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            {{- include "auth-engine.secretEnv" (dict "root" . "name" "AUTH_ENGINE_DATABASE_URL" "key" .Values.secret.keys.databaseURL) | nindent 12 }}
+            {{- include "auth-engine.secretEnv" (dict "root" . "name" "AUTH_ENGINE_MASTER_KEYS" "key" .Values.secret.keys.masterKeys) | nindent 12 }}
+            - name: AUTH_ENGINE_PUBLIC_URL
+              value: {{ .Values.config.publicURL | quote }}
+          {{- with .Values.tenants.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tenants
+              mountPath: /etc/auth-engine
+              readOnly: true
+          {{- with .Values.tenants.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: tenants
+          configMap:
+            name: {{ .Values.tenants.existingConfigMap | default $name }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

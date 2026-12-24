@@ -5,6 +5,9 @@ The schema was brought up to this version by the Job {{ include "auth-engine.ful
 {{- else }}
 migration.enabled is false: run `auth-engine migrate` before every upgrade, or the pods refuse to start.
 {{- end }}
+{{- if include "auth-engine.declaresTenants" . }}
+The declared Tenants were applied by the Job {{ include "auth-engine.fullname" . }}-apply.
+{{- end }}
 
 Health:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "auth-engine.fullname" . }} 8080:{{ .Values.service.port }}
          curl http://127.0.0.1:8080/v1/health

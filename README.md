@@ -77,4 +77,6 @@ ingress:
   tls: [{secretName: auth-example-com-tls, hosts: [auth.example.com]}]
 ```
 
+**Tenants can be declared in the values** (`tenants.file`, or a ConfigMap of your own), and the chart then runs `auth-engine apply` in a Job after `migrate` and before the pods change. See [Declaring Tenants](charts/auth-engine/README.md), which also says why on Argo CD a change of the file alone needs a sync by hand, and what an uninstall leaves behind.
+
 Everything else is in [`charts/auth-engine/values.yaml`](charts/auth-engine/values.yaml). **Upgrades roll with no downtime**, because each migration of auth-engine leaves the previous release working; a release that cannot says "needs Recreate" in its notes, and that upgrade is made with `strategy.type: Recreate`. **An upgrade that has migrated cannot be rolled back**: the previous release refuses the newer schema, and a bad release is fixed by the next one. A change of the Secret does not restart the pods: restart them yourself.

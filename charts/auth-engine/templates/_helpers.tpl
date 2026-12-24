@@ -61,12 +61,35 @@ them would run, and be wrong in a way nobody sees until it matters.
 {{- if not (kindIs "slice" .Values.config.trustedProxies) }}
 {{- fail "config.trustedProxies must be a list of networks or addresses" }}
 {{- end }}
+{{- if and (not .Values.tenants.existingConfigMap) (not (kindIs "invalid" .Values.tenants.file)) (not (kindIs "map" .Values.tenants.file)) }}
+{{- fail "tenants.file must be a map: the file that `auth-engine apply` reads, such as {tenants: [...]}" }}
+{{- end }}
 {{- if not .Values.secret.existingSecret }}
 {{- $v := .Values.secret.values }}
 {{- if or (not $v.databaseURL) (not $v.masterKeys) (not $v.instanceCredential) }}
 {{- fail "name an existing Secret in secret.existingSecret, or give secret.values.databaseURL, masterKeys and instanceCredential" }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{/*
+Not empty when apply has a file to run with: a ConfigMap made outside the
+chart, or a tenants.file that says anything, `tenants: []` included.
+*/}}
+{{- define "auth-engine.declaresTenants" -}}
+{{- if or .Values.tenants.existingConfigMap .Values.tenants.file }}true{{ end }}
+{{- end }}
+
+{{/*
+The annotations of the hooks of apply, given its wave and weight.
+*/}}
+{{- define "auth-engine.applyHook" -}}
+argocd.argoproj.io/hook: PreSync
+argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+argocd.argoproj.io/sync-wave: {{ . | quote }}
+helm.sh/hook: pre-install,pre-upgrade
+helm.sh/hook-weight: {{ . | quote }}
+helm.sh/hook-delete-policy: before-hook-creation
 {{- end }}
 
 {{- define "auth-engine.secretEnv" -}}

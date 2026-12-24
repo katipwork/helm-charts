@@ -1,0 +1,258 @@
+suite: apply runs the declared Tenants
+templates:
+  - templates/apply.yaml
+  - templates/deployment.yaml
+release:
+  name: ae
+  namespace: auth
+set:
+  config.publicURL: https://auth.example.com
+  config.trustedProxies: []
+  secret.existingSecret: auth-engine
+tests:
+  - it: renders nothing without a file
+    template: templates/apply.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders nothing for an empty file or a file of null
+    template: templates/apply.yaml
+    set:
+      tenants.file: null
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: runs a file that declares nobody
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+    asserts:
+      - hasDocuments: {count: 5}
+      - documentSelector: {path: kind, value: ConfigMap}
+        equal:
+          path: data["tenants.yaml"]
+          value: |
+            tenants: []
+            # The end of tenants.file.
+
+  - it: runs whether or not the chart migrates
+    template: templates/apply.yaml
+    set:
+      migration.enabled: false
+      tenants.file: {tenants: []}
+    asserts:
+      - hasDocuments: {count: 5}
+
+  - it: refuses a file that is a string
+    template: templates/deployment.yaml
+    set:
+      tenants.file: "tenants: []"
+    asserts:
+      - failedTemplate:
+          errorPattern: tenants.file must be a map
+
+  - it: refuses a file that is a list
+    template: templates/deployment.yaml
+    set:
+      tenants.file: []
+    asserts:
+      - failedTemplate:
+          errorPattern: tenants.file must be a map
+
+  - it: refuses a file that is an empty string
+    template: templates/deployment.yaml
+    set:
+      tenants.file: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: tenants.file must be a map
+
+  - it: hands apply the file as it was written
+    template: templates/apply.yaml
+    values:
+      - values/tenants.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal:
+          path: data["tenants.yaml"]
+          value: |
+            tenants:
+            - configuration:
+                decimal: 1
+                ends: |+
+                  ends in an empty line
+
+                large: 1000000
+                quoted_number: "123"
+                quoted_yes: "yes"
+                smtp: null
+                template: '{{code}} is your code'
+                text: |
+                  first line
+                  {{code}}
+              handle: shop
+              name: ร้านค้า
+            # The end of tenants.file.
+
+  - it: keeps the empty lines that end the last value of the file
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: [{handle: shop, name: "Shop\n\n"}]}
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal:
+          path: data["tenants.yaml"]
+          value: |
+            tenants:
+            - handle: shop
+              name: |+
+                Shop
+
+            # The end of tenants.file.
+
+  - it: uses the ConfigMap made outside the chart and ignores the file
+    template: templates/apply.yaml
+    set:
+      tenants.existingConfigMap: declared
+      tenants.file: not even a map
+    asserts:
+      - hasDocuments: {count: 4}
+      - documentSelector: {path: kind, value: Job}
+        equal:
+          path: spec.template.spec.volumes[0].configMap.name
+          value: declared
+
+  - it: makes the ConfigMap, the ServiceAccount and its Role as hooks before the Job
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+    asserts:
+      - &earlier
+        documentSelector: {path: kind, value: ConfigMap}
+        equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/hook: PreSync
+            argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+            argocd.argoproj.io/sync-wave: "-1"
+            helm.sh/hook: pre-install,pre-upgrade
+            helm.sh/hook-weight: "-1"
+            helm.sh/hook-delete-policy: before-hook-creation
+      - <<: *earlier
+        documentSelector: {path: kind, value: ServiceAccount}
+      - <<: *earlier
+        documentSelector: {path: kind, value: Role}
+      - <<: *earlier
+        documentSelector: {path: kind, value: RoleBinding}
+      - documentSelector: {path: kind, value: Job}
+        equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/hook: PreSync
+            argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+            argocd.argoproj.io/sync-wave: "1"
+            helm.sh/hook: pre-install,pre-upgrade
+            helm.sh/hook-weight: "1"
+            helm.sh/hook-delete-policy: before-hook-creation
+
+  - it: lets the Job's ServiceAccount, and no other, get, create and patch Secrets of the namespace
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+    asserts:
+      - documentSelector: {path: kind, value: Role}
+        equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [secrets], verbs: [get, create, patch]}
+      - documentSelector: {path: kind, value: RoleBinding}
+        equal:
+          path: subjects
+          value:
+            - {kind: ServiceAccount, name: ae-auth-engine-apply, namespace: auth}
+      - documentSelector: {path: kind, value: RoleBinding}
+        equal:
+          path: roleRef
+          value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ae-auth-engine-apply}
+      - documentSelector: {path: kind, value: ServiceAccount}
+        equal:
+          path: automountServiceAccountToken
+          value: false
+      - documentSelector: {path: kind, value: Job}
+        equal:
+          path: spec.template.spec.serviceAccountName
+          value: ae-auth-engine-apply
+      - documentSelector: {path: kind, value: Job}
+        equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+
+  - it: hands the Job the database URL, the Master Keys, the address and envFrom, and nothing else
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+      tenants.envFrom: [{secretRef: {name: shop-smtp}}]
+      extraEnv: [{name: EXTRA, value: x}]
+      extraEnvFrom: [{secretRef: {name: extra}}]
+      secret.keys.databaseURL: URL
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: AUTH_ENGINE_DATABASE_URL, valueFrom: {secretKeyRef: {name: auth-engine, key: URL}}}
+            - {name: AUTH_ENGINE_MASTER_KEYS, valueFrom: {secretKeyRef: {name: auth-engine, key: MASTER_KEYS}}}
+            - {name: AUTH_ENGINE_PUBLIC_URL, value: https://auth.example.com}
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value: [{secretRef: {name: shop-smtp}}]
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [apply, /etc/auth-engine/tenants.yaml]
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: [{name: tenants, mountPath: /etc/auth-engine, readOnly: true}]
+
+  - it: keeps envFrom and the right to Secrets away from the pods of serve
+    template: templates/deployment.yaml
+    set:
+      tenants.file: {tenants: []}
+      tenants.envFrom: [{secretRef: {name: shop-smtp}}]
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: ae-auth-engine
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: gives the Job's pod labels that neither the Service nor the PodDisruptionBudget selects
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: auth-engine-apply
+            app.kubernetes.io/instance: ae
+            app.kubernetes.io/component: apply
+
+  - it: takes the Job's own limits, resources and annotations
+    template: templates/apply.yaml
+    set:
+      tenants.file: {tenants: []}
+      tenants.backoffLimit: 0
+      tenants.activeDeadlineSeconds: 60
+      tenants.resources: {limits: {memory: 128Mi}}
+      tenants.podAnnotations: {example.com/a: b}
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: spec.backoffLimit, value: 0}
+      - equal: {path: spec.activeDeadlineSeconds, value: 60}
+      - equal: {path: 'spec.template.spec.containers[0].resources.limits.memory', value: 128Mi}
+      - equal: {path: 'spec.template.metadata.annotations["example.com/a"]', value: b}

@@ -1,0 +1,20 @@
+# What tenants.file may hold that a rendering could spoil.
+tenants:
+  file:
+    tenants:
+      - handle: shop
+        name: ร้านค้า
+        configuration:
+          smtp:
+          quoted_yes: "yes"
+          quoted_number: "123"
+          large: 1000000
+          decimal: 1.0
+          template: "{{code}} is your code"
+          text: |
+            first line
+            {{code}}
+
+          ends: |+
+            ends in an empty line
+

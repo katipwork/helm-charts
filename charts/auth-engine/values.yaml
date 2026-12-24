@@ -95,6 +95,35 @@ migration:
   resources: {}
   podAnnotations: {}
 
+# Tenants declared in a file, which `auth-engine apply` makes the database
+# match, in a Job after the one of migrate and before the pods change: an Argo CD
+# PreSync hook of wave 1, and a Helm pre-install and pre-upgrade hook. It runs
+# when existingConfigMap is set or file says anything, whether or not
+# migration.enabled is on. An apply that fails stops the sync and leaves the pods
+# that were running as they are. See the chart's README.
+tenants:
+  # The file, as auth-engine reads it, put into a ConfigMap under tenants.yaml.
+  # It is not a template. One file declares every managed Tenant; `tenants: []`
+  # declares none, and unlocks them all.
+  file: {}
+  #   tenants:
+  #     - handle: shop
+  #       name: Shop
+  # The name of a ConfigMap in the release's namespace that holds the file under
+  # the key tenants.yaml. When set, `file` is ignored. It has to be there, with
+  # its new content, before the Job runs.
+  existingConfigMap: ""
+  # envFrom entries for the variables the file names with {env: NAME}. They reach
+  # the Job alone, never the pods of serve. What they name has to be there before
+  # the Job runs.
+  envFrom: []
+  #  - secretRef:
+  #      name: auth-engine-tenants
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  resources: {}
+  podAnnotations: {}
+
 # Each migration keeps the previous release working, so a rolling update
 # needs no downtime. A release whose notes say it needs Recreate is the
 # exception: set type: Recreate for that upgrade.
