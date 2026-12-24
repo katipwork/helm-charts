@@ -1,0 +1,30 @@
+# Values that render every template, for helm lint, kubeconform and unit tests.
+config:
+  publicURL: https://auth.example.com
+  trustedProxies: ["10.42.0.0/16", "fd00::/8"]
+  systemSMTP:
+    host: smtp.example.com
+    fromAddress: no-reply@example.com
+secret:
+  existingSecret: auth-engine
+imagePullSecrets:
+  - name: ghcr-pull
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: auth.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: auth-example-com-tls
+      hosts: [auth.example.com]
+metrics:
+  serviceMonitor:
+    enabled: true
+autoscaling:
+  enabled: true
+extraEnv:
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://otel-collector:4318

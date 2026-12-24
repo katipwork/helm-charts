@@ -1,0 +1,202 @@
+# auth-engine needs PostgreSQL 16 or newer, which this chart does not run.
+# The database role must own the database and be allowed to create roles
+# (CREATEROLE); it need not be a superuser. The first migration creates two
+# roles that cannot log in, which the service switches between.
+
+image:
+  repository: ghcr.io/katipwork/auth-engine
+  # Empty means the chart's appVersion, which is the version it was released with.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The image is private while the repository is: name a docker-registry Secret
+# that can pull from ghcr.io.
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 2
+
+# The three secrets the service cannot start without, and the system SMTP
+# password. Either name a Secret that already exists (made by SOPS, Sealed
+# Secrets, External Secrets, ...) or give the values here and the chart makes
+# one. The chart never makes up a value: a GitOps tool renders the chart on
+# every sync, and a value made up at render time would change each time.
+#
+# Changing the Secret does not restart the pods. Restart them yourself
+# (kubectl rollout restart, or a change to podAnnotations), which rotating a
+# Master Key requires anyway.
+secret:
+  # The name of a Secret in the release's namespace. When set, `values` below is ignored.
+  existingSecret: ""
+  # The key in that Secret under which each value is found.
+  keys:
+    databaseURL: DATABASE_URL
+    masterKeys: MASTER_KEYS
+    instanceCredential: INSTANCE_CREDENTIAL
+    # Optional: only read when present.
+    systemSMTPPassword: SYSTEM_SMTP_PASSWORD
+  # Only used when existingSecret is empty.
+  values:
+    # postgres://user:password@host:5432/auth_engine
+    databaseURL: ""
+    # Comma-separated base64 keys of 32 bytes, newest first: openssl rand -base64 32
+    masterKeys: ""
+    # At least 32 characters: openssl rand -hex 32
+    instanceCredential: ""
+    systemSMTPPassword: ""
+
+config:
+  # REQUIRED. The address the service is reached at, such as
+  # https://auth.example.com. It is the base of every Tenant's OAuth2 issuer and
+  # of the callback Sign-in Providers return to. Set it to "" on purpose to run
+  # without either.
+  publicURL: null
+  # REQUIRED. The networks of the proxies in front of the service (the pods of
+  # your ingress controller or gateway, or your load balancer), whose
+  # X-Forwarded-For is believed, such as ["10.42.0.0/16"]. Behind a proxy that
+  # is not named, every visitor shares one rate limit. Set it to [] on purpose
+  # when nothing proxies the service.
+  trustedProxies: null
+  # debug, info, warn or error.
+  logLevel: info
+  # Have I Been Pwned's range API, or a mirror. Empty means https://api.pwnedpasswords.com.
+  pwnedPasswordsURL: ""
+  # Durations such as 2s, 1h. Empty means the service's default.
+  deliveryInterval: ""
+  cleanupInterval: ""
+  schedulerInterval: ""
+  # 1 to 10000. Empty means 200.
+  cleanupBatchSize: ""
+  # The System Tenant's SMTP Sender, which sends Operators their invitations.
+  # host and fromAddress are needed if any of it is set; the password is in the Secret.
+  systemSMTP:
+    host: ""
+    port: ""
+    username: ""
+    fromAddress: ""
+    # starttls, tls or none. Empty means starttls.
+    tlsMode: ""
+
+# More environment variables, such as OTEL_EXPORTER_OTLP_ENDPOINT.
+extraEnv: []
+extraEnvFrom: []
+
+# `auth-engine migrate` runs in a Job before the Deployment changes: an Argo CD
+# PreSync hook, and a Helm pre-install and pre-upgrade hook. A migration that
+# fails stops the sync and leaves the pods that were running as they are.
+# serve refuses to start unless the schema matches its build, so turning this
+# off means running `auth-engine migrate` yourself before every upgrade.
+migration:
+  enabled: true
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  resources: {}
+  podAnnotations: {}
+
+# Each migration keeps the previous release working, so a rolling update
+# needs no downtime. A release whose notes say it needs Recreate is the
+# exception: set type: Recreate for that upgrade.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# Prometheus metrics at /metrics on their own port. The service listens for
+# them on 127.0.0.1 unless told otherwise, so this also makes it listen on all
+# addresses of the pod.
+metrics:
+  enabled: true
+  port: 9090
+  serviceMonitor:
+    enabled: false
+    interval: ""
+    scrapeTimeout: ""
+    labels: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #  - host: auth.example.com
+  #    paths:
+  #      - path: /
+  #        pathType: Prefix
+  tls: []
+  #  - secretName: auth-example-com-tls
+  #    hosts: [auth.example.com]
+
+# A password hash takes 64 MiB and at most four are computed at once in a pod,
+# so leave at least 256 MiB above what the service otherwise uses.
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    memory: 512Mi
+
+readinessProbe:
+  httpGet:
+    path: /v1/health
+    port: http
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# /v1/health fails while the database cannot be reached, which would restart
+# every pod at once for a blip of the database, so liveness only asks whether
+# the process still accepts connections.
+livenessProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 6
+
+# In-flight requests get 15 seconds to finish after SIGTERM.
+terminationGracePeriodSeconds: 30
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 75
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

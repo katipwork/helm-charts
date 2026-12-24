@@ -1,7 +1,4 @@
-.DS_Store
-charts/*/charts/*.tgz
-*.debug
-values.local.yaml
-values.*.local.yaml
-Chart.lock
-
+*.tgz
+.cr-release-packages/
+.cr-index/
+charts/*/tests/__snapshot__/

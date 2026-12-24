@@ -1,0 +1,14 @@
+apiVersion: v2
+name: auth-engine
+description: A multi-tenant authentication service and OAuth2/OpenID Connect provider, in one binary that needs PostgreSQL.
+type: application
+# The chart has versions of its own. A release of auth-engine sets appVersion
+# to the image it made and moves the patch of version on.
+version: 0.1.0
+appVersion: "0.1.1"
+home: https://github.com/katipwork/helm-charts/tree/main/charts/auth-engine
+keywords:
+  - authentication
+  - oauth2
+  - openid-connect
+  - identity

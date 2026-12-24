@@ -1,3 +1,0 @@
-{{ include "common.ingress" . }}
----
-{{ include "common.httproute" . }}

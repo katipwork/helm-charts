@@ -1,0 +1,129 @@
+suite: auth-engine chart
+templates:
+  - templates/deployment.yaml
+  - templates/migration-job.yaml
+  - templates/secret.yaml
+  - templates/service.yaml
+set:
+  config.publicURL: https://auth.example.com
+  config.trustedProxies: ["10.42.0.0/16", "fd00::/8"]
+  secret.existingSecret: auth-engine
+tests:
+  - it: joins the proxies with commas
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_TRUSTED_PROXIES, value: "10.42.0.0/16,fd00::/8"}
+
+  - it: reads the secrets from the existing Secret and makes none
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTH_ENGINE_MASTER_KEYS
+            valueFrom: {secretKeyRef: {name: auth-engine, key: MASTER_KEYS}}
+        template: templates/deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/secret.yaml
+
+  - it: migrates in a hook before the Deployment changes, with the image of the release
+    template: templates/migration-job.yaml
+    chart:
+      appVersion: 0.3.1
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/katipwork/auth-engine:0.3.1
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [migrate]
+
+  - it: hands the migration the database URL and nothing else
+    template: templates/migration-job.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[0].name
+          value: AUTH_ENGINE_DATABASE_URL
+
+  - it: renders no migration Job when it is turned off
+    template: templates/migration-job.yaml
+    set:
+      migration.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: opens the metrics port beyond localhost only when metrics are on
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_OPS_LISTEN_ADDR, value: ":9090"}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: metrics, containerPort: 9090, protocol: TCP}
+
+  - it: keeps the operations listener on localhost when metrics are off
+    template: templates/deployment.yaml
+    set:
+      metrics.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_OPS_LISTEN_ADDR, value: ":9090"}
+      - lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+
+  - it: rolls by default and recreates when asked
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 0
+  - it: recreates with no rolling settings
+    template: templates/deployment.yaml
+    set:
+      strategy.type: Recreate
+    asserts:
+      - equal:
+          path: spec.strategy
+          value: {type: Recreate}
+
+  - it: checks readiness with /v1/health and liveness with the socket alone
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /v1/health
+      - exists:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
+
+  - it: runs as a non-root user on a read-only root filesystem
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: leaves out the optional settings that are not given
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: AUTH_ENGINE_SYSTEM_SMTP_HOST}

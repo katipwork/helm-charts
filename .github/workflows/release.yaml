@@ -1,30 +1,84 @@
-name: Release Charts
+name: Release charts
 
+# A chart whose version in Chart.yaml is new is published when it reaches main:
+# a GitHub Release <chart>-<version> holds the package, and the index on the
+# gh-pages branch (https://katipwork.github.io/helm-charts) names it.
+#
+# A published version is never replaced, so every chart is checked first, and
+# nothing is published from a main whose charts do not pass.
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-charts
+  cancel-in-progress: false
 
 jobs:
-  release:
+  check:
+    name: Lint, unit tests and schemas
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      # A chart may keep values for these checks in ci/lint-values.yaml.
+      - name: Lint
+        run: |
+          for chart in charts/*/; do
+            values=()
+            [ -f "$chart/ci/lint-values.yaml" ] && values=(-f "$chart/ci/lint-values.yaml")
+            helm lint --strict "$chart" "${values[@]}"
+          done
+
+      # As the runner's user, so that snapshots can be written into the
+      # checkout; helm needs a home it can write its plugin cache in.
+      - name: Unit tests
+        run: |
+          for chart in charts/*/; do
+            [ -d "$chart/tests" ] || continue
+            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/$chart:/apps" helmunittest/helm-unittest:4.3.2-1.3.0 .
+          done
+
+      - name: Schemas
+        run: |
+          for chart in charts/*/; do
+            values=()
+            [ -f "$chart/ci/lint-values.yaml" ] && values=(-f "$chart/ci/lint-values.yaml")
+            helm template check "$chart" "${values[@]}" |
+              docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary \
+                -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+          done
+
+  release:
+    name: Publish new versions
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the GitHub Releases and the gh-pages index
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - name: Configure Git
+      - name: Git identity for the gh-pages commit
         run: |
-          git config user.name "$GITHUB_ACTOR"
-          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
-
-      - name: Install Helm
-        uses: azure/setup-helm@v3
-
-      - name: Run chart-releaser
-        uses: helm/chart-releaser-action@v1.7.0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: helm/chart-releaser-action@92c6b97fa9f664492a2592e0d1d80bc6bf378957 # v1.9.0
         with:
           charts_dir: charts
+          skip_existing: true
         env:
-          CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          CR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

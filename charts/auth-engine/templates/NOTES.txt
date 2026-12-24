@@ -1,0 +1,20 @@
+auth-engine {{ include "auth-engine.tag" . }} is deployed as {{ include "auth-engine.fullname" . }}.
+
+{{- if .Values.migration.enabled }}
+The schema was brought up to this version by the Job {{ include "auth-engine.fullname" . }}-migrate.
+{{- else }}
+migration.enabled is false: run `auth-engine migrate` before every upgrade, or the pods refuse to start.
+{{- end }}
+
+Health:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "auth-engine.fullname" . }} 8080:{{ .Values.service.port }}
+         curl http://127.0.0.1:8080/v1/health
+{{- if eq (len .Values.config.trustedProxies) 0 }}
+
+config.trustedProxies is empty: every request's client address is the connection's. Behind an
+ingress controller or a load balancer, that is the proxy's address, and every visitor shares one
+rate limit.
+{{- end }}
+{{- if eq .Values.config.publicURL "" }}
+
+config.publicURL is empty: no Tenant can turn on its OAuth2 provider, and Sign-in Providers cannot start.
+{{- end }}

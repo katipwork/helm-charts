@@ -1,0 +1,67 @@
+# Kept apart from chart_test.yaml, whose suite-level values a test cannot empty.
+suite: values the chart cannot guess
+templates:
+  - templates/deployment.yaml
+  - templates/secret.yaml
+tests:
+  - it: refuses to render without the address the service is reached at
+    template: templates/deployment.yaml
+    set:
+      config.trustedProxies: []
+      secret.existingSecret: auth-engine
+    asserts:
+      - failedTemplate:
+          errorPattern: config.publicURL is required
+
+  - it: refuses to render without the proxies in front of the service
+    template: templates/deployment.yaml
+    set:
+      config.publicURL: https://auth.example.com
+      secret.existingSecret: auth-engine
+    asserts:
+      - failedTemplate:
+          errorPattern: config.trustedProxies is required
+
+  - it: refuses to render with neither an existing Secret nor the values of one
+    template: templates/deployment.yaml
+    set:
+      config.publicURL: https://auth.example.com
+      config.trustedProxies: []
+    asserts:
+      - failedTemplate:
+          errorPattern: name an existing Secret
+
+  - it: accepts no proxies and no address when they are emptied on purpose
+    template: templates/deployment.yaml
+    set:
+      config.publicURL: ""
+      config.trustedProxies: []
+      secret.existingSecret: auth-engine
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_TRUSTED_PROXIES, value: ""}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_PUBLIC_URL, value: ""}
+
+  - it: makes a Secret from values as a hook of the wave before the migration
+    template: templates/secret.yaml
+    set:
+      config.publicURL: https://auth.example.com
+      config.trustedProxies: []
+      secret.values.databaseURL: postgres://u:p@db/auth
+      secret.values.masterKeys: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      secret.values.instanceCredential: 0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: data.DATABASE_URL
+          value: cG9zdGdyZXM6Ly91OnBAZGIvYXV0aA==
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "-1"
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+      - notExists:
+          path: data.SYSTEM_SMTP_PASSWORD

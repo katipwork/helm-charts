@@ -1,0 +1,67 @@
+{{- if .Values.migration.enabled }}
+{{- include "auth-engine.validate" . }}
+{{/*
+Runs before anything else of the release changes, so it depends on nothing the
+release makes in the same sync except the Secret, which is a hook of an earlier
+wave (secret.yaml). It is handed the database URL alone: migrate needs nothing
+else, and the Master Keys stay out of it. A Job's spec cannot be changed, so
+the previous one is deleted when the next is made, and its logs are kept until
+then.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "auth-engine.fullname" . }}-migrate
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migration.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migration.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "auth-engine.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migration
+      {{- with .Values.migration.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "auth-engine.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            {{- include "auth-engine.secretEnv" (dict "root" . "name" "AUTH_ENGINE_DATABASE_URL" "key" .Values.secret.keys.databaseURL) | nindent 12 }}
+          {{- with .Values.migration.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

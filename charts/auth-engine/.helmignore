@@ -1,0 +1,4 @@
+# Kept out of the packaged chart.
+tests/
+ci/
+.helmignore
