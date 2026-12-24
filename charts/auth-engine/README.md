@@ -93,6 +93,20 @@ spec:
 - **One file declares every managed Tenant**, so give two releases that share a database one file between them or none. A Tenant left out is unlocked and nothing of it is deleted. The API refuses to change the configuration of a Tenant that is in the file.
 - **Emptying `tenants.file` unlocks nobody**: it only stops the Job. To unlock every Tenant, run `file: {tenants: []}` first.
 - **A declared key** is issued when the Secret does not hold it: a deleted Secret or a revoked key gets a new key, and whatever still holds the old one fails until it reads the new one.
+- **`oauth2_clients`** declares OAuth2 Clients, each with a `name` (how the file knows it), a `client_name` (what people see, free to change) and the fields of the API's `POST /v1/admin/oauth2/clients`. `apply` writes the `client_id` and the `client_secret` into a Secret, under the entries you name:
+
+  ```yaml
+  oauth2_clients:
+    - name: web
+      client_name: Shop
+      redirect_uris: [https://shop.example/callback]
+      kubernetes_secret:
+        name: shop-web-oauth2
+        client_id_key: OAUTH2_CLIENT_ID
+        client_secret_key: OAUTH2_CLIENT_SECRET
+  ```
+
+  A public Client (`token_endpoint_auth_method: none`) has no secret and no `client_secret_key`. Where the Secret does not hold the live `client_secret`, `apply` makes a new one and the old one stops working at once; the `client_id` stays. The API refuses to change or delete a Client that is in the file. One taken out of the file keeps working.
 - **The Secrets are `apply`'s own**, labelled `app.kubernetes.io/managed-by: auth-engine-apply`. A Secret of a declared name without that label refuses the whole file.
 - **Admission webhooks**: before it commits, `apply` sends each write of a Secret as a server-side dry run. Kubernetes refuses a dry run that matches an admission webhook whose `sideEffects` is not `None` or `NoneOnDryRun`, and `apply` then refuses the file.
 
@@ -125,7 +139,7 @@ configMapGenerator:
 
 A ConfigMap or Secret that is missing leaves the Job's pod waiting until `tenants.activeDeadlineSeconds` ends it.
 
-The pods of the two Jobs carry names of their own, `app.kubernetes.io/name: auth-engine-migrate` and `auth-engine-apply`, so that the Service and the PodDisruptionBudget do not count them. **A NetworkPolicy that selects `app.kubernetes.io/name: auth-engine` has to let both reach PostgreSQL** too, or the migration and `apply` fail. For declared keys, the `apply` pod has to reach the Kubernetes API server as well.
+The pods of the two Jobs carry names of their own, `app.kubernetes.io/name: auth-engine-migrate` and `auth-engine-apply`, so that the Service and the PodDisruptionBudget do not count them. **A NetworkPolicy that selects `app.kubernetes.io/name: auth-engine` has to let both reach PostgreSQL** too, or the migration and `apply` fail. For declared keys and OAuth2 Clients, the `apply` pod has to reach the Kubernetes API server as well.
 
 ## What is left behind
 
@@ -139,7 +153,7 @@ Hooks are not removed by `helm uninstall`, by an Argo CD prune or by emptying `t
 kubectl -n auth delete job,configmap,serviceaccount,role,rolebinding auth-engine-apply
 ```
 
-(for a release named `auth-engine`). **The Secrets `apply` wrote outlive an uninstall too**, and so do their keys:
+(for a release named `auth-engine`). **The Secrets `apply` wrote outlive an uninstall too**, and so do the keys and OAuth2 Clients in them:
 
 ```sh
 kubectl -n auth get secrets -l app.kubernetes.io/managed-by=auth-engine-apply
