@@ -1,15 +1,17 @@
 # katipwork Helm charts
 
+Charts are OCI artifacts in GitHub's container registry, beside the images they run. There is no index to add: name the chart and its version.
+
 ```sh
-helm repo add katipwork https://katipwork.github.io/helm-charts
-helm search repo katipwork
+helm show values oci://ghcr.io/katipwork/charts/auth-engine --version 0.1.1
+helm install auth-engine oci://ghcr.io/katipwork/charts/auth-engine --version 0.1.1 -f values.yaml
 ```
 
 | Chart | What it runs |
 |---|---|
 | [`auth-engine`](charts/auth-engine) | auth-engine: a multi-tenant authentication service and OAuth2/OpenID Connect provider. Needs PostgreSQL 16 or newer, which it does not run. |
 
-A chart is published when a new `version` in its `Chart.yaml` reaches `main`, after every chart has passed `helm lint`, its unit tests ([helm-unittest](https://github.com/helm-unittest/helm-unittest), in `tests/`) and a check of what it renders against the Kubernetes schemas ([kubeconform](https://github.com/yannh/kubeconform)). A published version is never replaced.
+A chart is published to `oci://ghcr.io/katipwork/charts/<chart>` when a new `version` in its `Chart.yaml` reaches `main`, after every chart has passed `helm lint`, its unit tests ([helm-unittest](https://github.com/helm-unittest/helm-unittest), in `tests/`) and a check of what it renders against the Kubernetes schemas ([kubeconform](https://github.com/yannh/kubeconform)). A published version is never replaced.
 
 ## auth-engine
 
@@ -17,7 +19,23 @@ The image `ghcr.io/katipwork/auth-engine` is private: give the chart an `imagePu
 
 It runs `auth-engine migrate` in a Job before the pods change: an Argo CD `PreSync` hook, and a Helm `pre-install,pre-upgrade` hook. A migration that fails stops the sync and leaves the running pods as they are. It makes up no secret: name a Secret you keep (with SOPS, Sealed Secrets, External Secrets, ...) holding `DATABASE_URL`, `MASTER_KEYS`, `INSTANCE_CREDENTIAL` and, if you set the system SMTP Sender, `SYSTEM_SMTP_PASSWORD`. Two values have no default, and the chart refuses to render without them: `config.publicURL` and `config.trustedProxies` (the networks your ingress controller's pods or load balancer connect from).
 
-An Argo CD Application that keeps its values in the same GitOps repository:
+Argo CD reads an OCI chart from a repository it has been told is OCI (no credentials are needed for a public chart):
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: katipwork-charts
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  type: helm
+  enableOCI: "true"
+  url: ghcr.io/katipwork/charts
+```
+
+and an Application that keeps its values in the same GitOps repository:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -28,9 +46,9 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://katipwork.github.io/helm-charts
+    - repoURL: ghcr.io/katipwork/charts   # no oci:// here
       chart: auth-engine
-      targetRevision: 0.1.0
+      targetRevision: 0.1.1
       helm:
         valueFiles:
           - $values/auth-engine/values.yaml

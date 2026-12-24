@@ -1,8 +1,8 @@
 name: Release charts
 
-# A chart whose version in Chart.yaml is new is published when it reaches main:
-# a GitHub Release <chart>-<version> holds the package, and the index on the
-# gh-pages branch (https://katipwork.github.io/helm-charts) names it.
+# A chart whose version in Chart.yaml is new is published when it reaches main,
+# as an OCI artifact: oci://ghcr.io/katipwork/charts/<chart>, tagged with its
+# version. A version that is there already is left as it is.
 #
 # A published version is never replaced, so every chart is checked first, and
 # nothing is published from a main whose charts do not pass.
@@ -64,21 +64,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # the GitHub Releases and the gh-pages index
+      contents: read
+      packages: write # oci://ghcr.io/katipwork/charts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Git identity for the gh-pages commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.3
-      - uses: helm/chart-releaser-action@92c6b97fa9f664492a2592e0d1d80bc6bf378957 # v1.9.0
-        with:
-          charts_dir: charts
-          skip_existing: true
+      - name: Log in to ghcr.io
         env:
-          CR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Push the versions that are new
+        run: |
+          for chart in charts/*/; do
+            name=$(helm show chart "$chart" | sed -n 's/^name: //p')
+            version=$(helm show chart "$chart" | sed -n 's/^version: //p')
+            if helm show chart "oci://ghcr.io/katipwork/charts/$name" --version "$version" >/dev/null 2>&1; then
+              echo "$name $version is published already"
+              continue
+            fi
+            helm package "$chart" --destination dist
+            helm push "dist/$name-$version.tgz" oci://ghcr.io/katipwork/charts
+            echo "::notice::published oci://ghcr.io/katipwork/charts/$name $version"
+          done

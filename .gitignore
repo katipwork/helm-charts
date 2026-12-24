@@ -1,4 +1,3 @@
 *.tgz
-.cr-release-packages/
-.cr-index/
+dist/
 charts/*/tests/__snapshot__/
