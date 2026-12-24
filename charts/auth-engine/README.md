@@ -88,6 +88,7 @@ spec:
 
 - **`handle`** names the Tenant for good: 1 to 63 lower-case letters, digits and hyphens, beginning with a letter and not ending with a hyphen. `name` may change.
 - **`configuration`** holds the fields of the API's `PATCH .../configuration`, under the same names and rules. A field you leave out is set to what a new Tenant has. A key with no value (`smtp:`) is refused.
+- **Beside `configuration`, a Tenant may have** `sign_in_providers` (a map from the provider's name to the fields of the API's `PUT .../sign-in-providers/{name}`), `message_templates` (kind, then language, then `subject`, `text` and, if you want one, `html`), `traits_schema` (`schema` and `user_managed`) and `limits` (`sms_daily_cap` and `rate_limits`). **What you leave out is taken away**: a Sign-in Provider is removed, a Message Template goes back to the built-in words, a Tenant without `traits_schema` has no Traits Schema, and a limit goes back to its default.
 - **A secret is never written in the file**: each field that holds one takes `{env: NAME}`. A variable that is not set or is empty refuses the file.
 - **One file declares every managed Tenant**, so give two releases that share a database one file between them or none. A Tenant left out is unlocked and nothing of it is deleted. The API refuses to change the configuration of a Tenant that is in the file.
 - **Emptying `tenants.file` unlocks nobody**: it only stops the Job. To unlock every Tenant, run `file: {tenants: []}` first.
