@@ -28,8 +28,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "auth-engine.selectorLabels" . | nindent 8 }}
-        app.kubernetes.io/component: migration
+        {{- include "auth-engine.jobPodLabels" (dict "root" . "job" "migrate" "component" "migration") | nindent 8 }}
       {{- with .Values.migration.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}

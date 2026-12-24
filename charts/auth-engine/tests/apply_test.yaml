@@ -2,6 +2,9 @@ suite: apply runs the declared Tenants
 templates:
   - templates/apply.yaml
   - templates/deployment.yaml
+  - templates/migration-job.yaml
+  - templates/service.yaml
+  - templates/extras.yaml
 release:
   name: ae
   namespace: auth
@@ -44,7 +47,7 @@ tests:
       - hasDocuments: {count: 5}
 
   - it: refuses a file that is a string
-    template: templates/deployment.yaml
+    template: templates/migration-job.yaml
     set:
       tenants.file: "tenants: []"
     asserts:
@@ -52,7 +55,7 @@ tests:
           errorPattern: tenants.file must be a map
 
   - it: refuses a file that is a list
-    template: templates/deployment.yaml
+    template: templates/migration-job.yaml
     set:
       tenants.file: []
     asserts:
@@ -60,7 +63,7 @@ tests:
           errorPattern: tenants.file must be a map
 
   - it: refuses a file that is an empty string
-    template: templates/deployment.yaml
+    template: templates/migration-job.yaml
     set:
       tenants.file: ""
     asserts:
@@ -229,18 +232,98 @@ tests:
           path: spec.template.spec.automountServiceAccountToken
           value: false
 
-  - it: gives the Job's pod labels that neither the Service nor the PodDisruptionBudget selects
-    template: templates/apply.yaml
+  # The selectors and the pods' labels, side by side: they differ in the name.
+  - it: gives neither Job's pod labels that the Deployment, the Service or the PodDisruptionBudget selects
     set:
       tenants.file: {tenants: []}
-    documentSelector: {path: kind, value: Job}
     asserts:
-      - equal:
+      - template: templates/deployment.yaml
+        documentSelector: {path: kind, value: Deployment}
+        equal:
+          path: spec.selector.matchLabels
+          value: &selected
+            app.kubernetes.io/name: auth-engine
+            app.kubernetes.io/instance: ae
+      - template: templates/service.yaml
+        equal:
+          path: spec.selector
+          value: *selected
+      - template: templates/extras.yaml
+        documentSelector: {path: kind, value: PodDisruptionBudget}
+        equal:
+          path: spec.selector.matchLabels
+          value: *selected
+      - template: templates/apply.yaml
+        documentSelector: {path: kind, value: Job}
+        equal:
           path: spec.template.metadata.labels
           value:
             app.kubernetes.io/name: auth-engine-apply
             app.kubernetes.io/instance: ae
             app.kubernetes.io/component: apply
+      - template: templates/migration-job.yaml
+        equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: auth-engine-migrate
+            app.kubernetes.io/instance: ae
+            app.kubernetes.io/component: migration
+
+  - it: keeps the suffix of a Job's pod name when the name is as long as a label may be
+    set:
+      nameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      tenants.file: {tenants: []}
+    asserts:
+      - template: templates/apply.yaml
+        documentSelector: {path: kind, value: Job}
+        equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-apply
+      - template: templates/migration-job.yaml
+        equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-migrate
+
+  - it: puts the checksum of the ConfigMap's text on the Deployment, not on its pods
+    template: templates/deployment.yaml
+    set:
+      tenants.file: {tenants: []}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            # sha256 of "tenants: []\n# The end of tenants.file.\n"
+            checksum/tenants-file: c5dbf984e65fc9555a1e72d758574a9a65762c1826ed0ec2586285c68e15f944
+      - notExists:
+          path: spec.template.metadata.annotations
+
+  - it: gives another file another checksum
+    template: templates/deployment.yaml
+    set:
+      tenants.file: {tenants: [{handle: shop, name: Shop}]}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: metadata.annotations["checksum/tenants-file"]
+          value: 6ff4dd3d20d04ec64ea840e1c92f8eceb1eff81f84f227e1ec1f46e1228b33d0
+
+  - it: puts no checksum on the Deployment without a file
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notExists:
+          path: metadata.annotations
+
+  - it: puts no checksum on the Deployment when apply reads a ConfigMap made outside the chart
+    template: templates/deployment.yaml
+    set:
+      tenants.existingConfigMap: declared
+      tenants.file: {tenants: []}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notExists:
+          path: metadata.annotations
 
   - it: takes the Job's own limits, resources and annotations
     template: templates/apply.yaml

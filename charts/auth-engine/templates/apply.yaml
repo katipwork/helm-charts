@@ -20,11 +20,8 @@ metadata:
   annotations:
     {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
 data:
-  # toYaml drops the file's last newline. The comment ends the last value, so
-  # that a text that ends in empty lines keeps all of them.
   tenants.yaml: |
-    {{- toYaml .Values.tenants.file | nindent 4 }}
-    # The end of tenants.file.
+    {{- include "auth-engine.tenantsFile" . | nindent 4 }}
 ---
 {{- end }}
 apiVersion: v1
@@ -86,12 +83,8 @@ spec:
   activeDeadlineSeconds: {{ .Values.tenants.activeDeadlineSeconds }}
   template:
     metadata:
-      # A name of its own: the Service and the PodDisruptionBudget select the
-      # service's name, and neither is to count this pod.
       labels:
-        app.kubernetes.io/name: {{ printf "%s-apply" (include "auth-engine.name" .) | trunc 63 | trimSuffix "-" }}
-        app.kubernetes.io/instance: {{ .Release.Name }}
-        app.kubernetes.io/component: apply
+        {{- include "auth-engine.jobPodLabels" (dict "root" . "job" "apply" "component" "apply") | nindent 8 }}
       {{- with .Values.tenants.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}

@@ -5,6 +5,14 @@ metadata:
   name: {{ include "auth-engine.fullname" . }}
   labels:
     {{- include "auth-engine.labels" . | nindent 4 }}
+  {{- if and .Values.tenants.file (not .Values.tenants.existingConfigMap) }}
+  # A change of tenants.file alone changes only hooks, which Argo CD leaves out
+  # of an application's sync status: this makes it OutOfSync, so that automated
+  # sync runs apply. On the Deployment and not on its pods, which have no use
+  # for a restart.
+  annotations:
+    checksum/tenants-file: {{ printf "%s\n" (include "auth-engine.tenantsFile" .) | sha256sum }}
+  {{- end }}
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}

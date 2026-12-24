@@ -97,9 +97,15 @@ spec:
 
 Helm reads your values before the file is made from them, so **quote strings that YAML 1.1 reads as something else**: an unquoted `yes`, `no`, `on` or `off` becomes `true` or `false`, and a number with a leading zero is read as octal. Numbers are numbers to Helm: `1.0` arrives as `1`, and an integer beyond 2^53 is rounded. **A key written twice is not refused**: `apply` refuses it, but Helm keeps the last one without a word, so `apply` never sees the first. A file in `existingConfigMap` reaches `apply` as you wrote it.
 
-## On Argo CD, a change of the file alone does not start a sync
+## On Argo CD, what starts a sync
 
-Everything that carries the file is a hook, and Argo CD leaves hooks out of an application's sync status. A commit that changes only `tenants.file`, the content of `existingConfigMap` or a Secret of `tenants.envFrom` leaves the application `Synced`, so automated sync, self-heal included, does not run `apply`. **Sync the application yourself** (`argocd app sync auth-engine`, or the Sync button). Otherwise the change waits for the next sync that something else causes. `helm upgrade` runs `apply` every time.
+Everything that carries the file to the Job is a hook, and Argo CD leaves hooks out of an application's sync status. So the chart puts a checksum of `tenants.file` on the Deployment, as the annotation `checksum/tenants-file`:
+
+- **A change of `tenants.file`** makes the application `OutOfSync`, and automated sync runs `apply`. The pods are not restarted: the annotation is the Deployment's own, not its pods'.
+- **A change of the content of `existingConfigMap` or of a Secret in `tenants.envFrom` still needs a sync by hand** (`argocd app sync auth-engine`, or the Sync button): the chart does not see what they hold. Otherwise it waits for the next sync that something else causes.
+- **An `apply` that fails leaves the application `OutOfSync`**, since the sync does not reach the Deployment.
+
+`helm upgrade` runs `apply` every time.
 
 ## What has to be there before the Job runs
 
@@ -118,7 +124,7 @@ configMapGenerator:
 
 A ConfigMap or Secret that is missing leaves the Job's pod waiting until `tenants.activeDeadlineSeconds` ends it.
 
-The Job's pod is labelled `app.kubernetes.io/name: auth-engine-apply`, not `auth-engine`. A NetworkPolicy that lets the service's pods reach PostgreSQL by their labels has to let this pod reach it too, and, for declared keys, the Kubernetes API server.
+The pods of the two Jobs carry names of their own, `app.kubernetes.io/name: auth-engine-migrate` and `auth-engine-apply`, so that the Service and the PodDisruptionBudget do not count them. **A NetworkPolicy that selects `app.kubernetes.io/name: auth-engine` has to let both reach PostgreSQL** too, or the migration and `apply` fail. For declared keys, the `apply` pod has to reach the Kubernetes API server as well.
 
 ## What is left behind
 

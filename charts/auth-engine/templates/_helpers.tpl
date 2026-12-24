@@ -81,6 +81,28 @@ chart, or a tenants.file that says anything, `tenants: []` included.
 {{- end }}
 
 {{/*
+The text of tenants.file as the ConfigMap holds it, but for the newline that
+ends it there. toYaml drops the file's last newline: the comment ends the last
+value, so that a text that ends in empty lines keeps all of them.
+*/}}
+{{- define "auth-engine.tenantsFile" -}}
+{{ toYaml .Values.tenants.file }}
+# The end of tenants.file.
+{{- end }}
+
+{{/*
+The labels of the pod of a Job, given the Job's name and component. The name is
+one of its own, so that the selectors of the Service and of the
+PodDisruptionBudget do not take the pod for one of the service's. It is cut
+before the suffix is added, which a long name would otherwise lose.
+*/}}
+{{- define "auth-engine.jobPodLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-%s" (include "auth-engine.name" .root | trunc 55 | trimSuffix "-") .job }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{/*
 The annotations of the hooks of apply, given its wave and weight.
 */}}
 {{- define "auth-engine.applyHook" -}}
