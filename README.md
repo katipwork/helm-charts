@@ -48,7 +48,7 @@ spec:
   sources:
     - repoURL: ghcr.io/katipwork/charts   # no oci:// here
       chart: auth-engine
-      targetRevision: 0.1.1
+      targetRevision: 0.1.2
       helm:
         valueFiles:
           - $values/auth-engine/values.yaml
@@ -60,6 +60,8 @@ spec:
     namespace: auth
   syncPolicy:
     automated: {prune: true, selfHeal: true}
+    # Try a failed sync again with the newest commit, not the one that failed.
+    retry: {limit: 5, refresh: true}
 ```
 
 ```yaml
@@ -77,6 +79,6 @@ ingress:
   tls: [{secretName: auth-example-com-tls, hosts: [auth.example.com]}]
 ```
 
-**Tenants can be declared in the values** (`tenants.file`, or a ConfigMap of your own), and the chart then runs `auth-engine apply` in a Job after `migrate` and before the pods change. See [Declaring Tenants](charts/auth-engine/README.md), which also says what an uninstall leaves behind, and which changes Argo CD syncs by itself: with automated sync, a change of `tenants.file` starts a sync and restarts no pod, while a change of the content of your own ConfigMap or of a Secret the file reads from needs a sync by hand.
+**Tenants can be declared in the values** (`tenants.file`, or a ConfigMap of your own), and the chart then runs `auth-engine apply` in a Job after `migrate` and before the pods change. See [Declaring Tenants](charts/auth-engine/README.md), which also says what an uninstall leaves behind, and which changes Argo CD syncs by itself: with automated sync, a change of `tenants.file` starts a sync and restarts no pod, while a change of the content of your own ConfigMap or of a Secret the file reads from needs a sync by hand. Keys and OAuth2 Clients are made through the API, not declared.
 
 Everything else is in [`charts/auth-engine/values.yaml`](charts/auth-engine/values.yaml). **Upgrades roll with no downtime**, because each migration of auth-engine leaves the previous release working; a release that cannot says "needs Recreate" in its notes, and that upgrade is made with `strategy.type: Recreate`. **An upgrade that has migrated cannot be rolled back**: the previous release refuses the newer schema, and a bad release is fixed by the next one. A change of the Secret does not restart the pods: restart them yourself.

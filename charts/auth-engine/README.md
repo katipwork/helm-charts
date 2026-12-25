@@ -8,7 +8,7 @@ What the chart runs, its required values and an Argo CD example are in the [repo
 
 (`<release>-auth-engine` stands for the chart's full name here, which is the release's name alone when that holds `auth-engine`.)
 
-**It needs an auth-engine that has `apply`: a version newer than 0.1.1.** While the chart's `appVersion` is not newer, set `image.tag`.
+**It needs auth-engine 0.2.0 or newer.** 0.2.0 also took keys and OAuth2 Clients in the file, which newer ones refuse and this chart gives it no right to write: see [Coming from chart 0.1.2](#coming-from-chart-012).
 
 | Value | What it is |
 |---|---|
@@ -53,36 +53,21 @@ tenants:
             password: {env: SHOP_SMTP_PASSWORD}
             from_address: no-reply@shop.example
             tls_mode: starttls
-        keys:
-          - name: backend
-            kind: secret
-            kubernetes_secret: {name: shop-auth-engine, key: AUTH_ENGINE_SECRET_KEY}
 ```
 
-`apply` issues the key and writes it into the Secret `shop-auth-engine` of the release's namespace. The application reads it as it reads any other Secret, here as the variable `AUTH_ENGINE_SECRET_KEY`:
+## Keys and OAuth2 Clients
 
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: shop
-  namespace: auth
-spec:
-  selector:
-    matchLabels: {app: shop}
-  template:
-    metadata:
-      labels: {app: shop}
-    spec:
-      containers:
-        - name: shop
-          image: registry.example.com/shop:1
-          envFrom:
-            - secretRef:
-                name: shop-auth-engine
+The file holds configuration. Keys and OAuth2 Clients are made through auth-engine's API, once each, and their values are shown that once. Keep a Secret Key or a `client_secret` as you keep your other secrets: a Secret in your GitOps repository (encrypted with SOPS or Sealed Secrets), or one that External Secrets makes. Argo CD then shows it like any other resource, and puts it back with the same value when somebody deletes it.
+
+```sh
+# The Tenant's id, by its handle.
+curl -sS https://auth.example.com/v1/management/tenants \
+  -H "Authorization: Bearer $INSTANCE_CREDENTIAL" | jq -r '.tenants[] | select(.handle == "shop") | .id'
+
+curl -sS -X POST "https://auth.example.com/v1/management/tenants/$TENANT_ID/keys" \
+  -H "Authorization: Bearer $INSTANCE_CREDENTIAL" -H 'Content-Type: application/json' \
+  -d '{"kind":"secret","name":"backend"}'
 ```
-
-`apply` writes into the release's namespace and no other. For an application elsewhere, copy the Secret with what you use for that (External Secrets, reflector, ...).
 
 ## What the file says
 
@@ -92,23 +77,6 @@ spec:
 - **A secret is never written in the file**: each field that holds one takes `{env: NAME}`. A variable that is not set or is empty refuses the file.
 - **One file declares every managed Tenant**, so give two releases that share a database one file between them or none. A Tenant left out is unlocked and nothing of it is deleted. The API refuses to change the configuration of a Tenant that is in the file.
 - **Emptying `tenants.file` unlocks nobody**: it only stops the Job. To unlock every Tenant, run `file: {tenants: []}` first.
-- **A declared key** is issued when the Secret does not hold it: a deleted Secret or a revoked key gets a new key, and whatever still holds the old one fails until it reads the new one.
-- **`oauth2_clients`** declares OAuth2 Clients, each with a `name` (how the file knows it), a `client_name` (what people see, free to change) and the fields of the API's `POST /v1/admin/oauth2/clients`. `apply` writes the `client_id` and the `client_secret` into a Secret, under the entries you name:
-
-  ```yaml
-  oauth2_clients:
-    - name: web
-      client_name: Shop
-      redirect_uris: [https://shop.example/callback]
-      kubernetes_secret:
-        name: shop-web-oauth2
-        client_id_key: OAUTH2_CLIENT_ID
-        client_secret_key: OAUTH2_CLIENT_SECRET
-  ```
-
-  A public Client (`token_endpoint_auth_method: none`) has no secret and no `client_secret_key`. Where the Secret does not hold the live `client_secret`, `apply` makes a new one and the old one stops working at once; the `client_id` stays. The API refuses to change or delete a Client that is in the file. One taken out of the file keeps working.
-- **The Secrets are `apply`'s own**, labelled `app.kubernetes.io/managed-by: auth-engine-apply`. A Secret of a declared name without that label refuses the whole file.
-- **Admission webhooks**: before it commits, `apply` sends each write of a Secret as a server-side dry run. Kubernetes refuses a dry run that matches an admission webhook whose `sideEffects` is not `None` or `NoneOnDryRun`, and `apply` then refuses the file.
 
 Helm reads your values before the file is made from them, so **quote strings that YAML 1.1 reads as something else**: an unquoted `yes`, `no`, `on` or `off` becomes `true` or `false`, as a key too (quote `"no":`, Norwegian, under `message_templates`), and a number with a leading zero is read as octal. Numbers are numbers to Helm: `1.0` arrives as `1`, and an integer beyond 2^53 is rounded. **A key written twice is not refused**: `apply` refuses it, but Helm keeps the last one without a word, so `apply` never sees the first. A file in `existingConfigMap` reaches `apply` as you wrote it.
 
@@ -119,6 +87,17 @@ Everything that carries the file to the Job is a hook, and Argo CD leaves hooks 
 - **A change of `tenants.file`** makes the application `OutOfSync`, and automated sync runs `apply`. The pods are not restarted: the annotation is the Deployment's own, not its pods'.
 - **A change of the content of `existingConfigMap` or of a Secret in `tenants.envFrom` still needs a sync by hand** (`argocd app sync auth-engine`, or the Sync button): the chart does not see what they hold. Otherwise it waits for the next sync that something else causes.
 - **An `apply` that fails leaves the application `OutOfSync`**, since the sync does not reach the Deployment.
+- **After an `apply` that failed, Argo CD tries again with the commit that failed**, up to 5 times, and a commit that corrects the file waits until it gives up. Have it take the newest commit instead, in the Application:
+
+  ```yaml
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    retry: {limit: 5, refresh: true}
+  ```
+
+  Without it, end the running sync by hand: `argocd app terminate-op auth-engine`.
+
+This was tried with Argo CD v3.6.7.
 
 `helm upgrade` runs `apply` every time.
 
@@ -139,22 +118,34 @@ configMapGenerator:
 
 A ConfigMap or Secret that is missing leaves the Job's pod waiting until `tenants.activeDeadlineSeconds` ends it.
 
-The pods of the two Jobs carry names of their own, `app.kubernetes.io/name: auth-engine-migrate` and `auth-engine-apply`, so that the Service and the PodDisruptionBudget do not count them. **A NetworkPolicy that selects `app.kubernetes.io/name: auth-engine` has to let both reach PostgreSQL** too, or the migration and `apply` fail. For declared keys and OAuth2 Clients, the `apply` pod has to reach the Kubernetes API server as well.
+The pods of the two Jobs carry names of their own, `app.kubernetes.io/name: auth-engine-migrate` and `auth-engine-apply`, so that the Service and the PodDisruptionBudget do not count them. **A NetworkPolicy that selects `app.kubernetes.io/name: auth-engine` has to let both reach PostgreSQL** too, or the migration and `apply` fail.
 
 ## What is left behind
 
 Hooks are not removed by `helm uninstall`, by an Argo CD prune or by emptying `tenants.file`. These stay until you delete them, all named `<release>-auth-engine-apply`:
 
 - the Job,
-- the ConfigMap with the file (not made with `existingConfigMap`),
-- the ServiceAccount, its Role and its RoleBinding. **The Role lets that ServiceAccount read, create and patch every Secret of the namespace**, the chart's own among them.
+- the ConfigMap with the file (not made with `existingConfigMap`).
 
 ```sh
-kubectl -n auth delete job,configmap,serviceaccount,role,rolebinding auth-engine-apply
+kubectl -n auth delete job,configmap auth-engine-apply
 ```
 
-(for a release named `auth-engine`). **The Secrets `apply` wrote outlive an uninstall too**, and so do the keys and OAuth2 Clients in them:
+(for a release named `auth-engine`).
 
-```sh
-kubectl -n auth get secrets -l app.kubernetes.io/managed-by=auth-engine-apply
-```
+## Coming from chart 0.1.2
+
+Chart 0.1.2, with auth-engine 0.2.0, could declare `keys` and `oauth2_clients` in the file, and `apply` wrote their values into Secrets.
+
+1. **Take `keys` and `oauth2_clients` out of the file** in the commit that upgrades the chart. A file that has them is refused, and the running pods stay as they are. The keys and Clients go on working.
+2. **After the upgrade, delete the right to Secrets that chart 0.1.2 gave the Job.** Its Role lets a ServiceAccount read, create and patch every Secret of the namespace, and no upgrade removes it, since it is a hook:
+
+   ```sh
+   kubectl -n auth delete rolebinding,role,serviceaccount auth-engine-apply
+   ```
+
+3. **The Secrets `apply` wrote stay as they are**, in no repository. Put their values where you keep your other secrets, or make new keys and revoke the old ones. This lists them:
+
+   ```sh
+   kubectl -n auth get secrets -l app.kubernetes.io/managed-by=auth-engine-apply
+   ```

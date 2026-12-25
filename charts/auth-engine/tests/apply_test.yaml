@@ -30,7 +30,7 @@ tests:
     set:
       tenants.file: {tenants: []}
     asserts:
-      - hasDocuments: {count: 5}
+      - hasDocuments: {count: 2}
       - documentSelector: {path: kind, value: ConfigMap}
         equal:
           path: data["tenants.yaml"]
@@ -44,7 +44,7 @@ tests:
       migration.enabled: false
       tenants.file: {tenants: []}
     asserts:
-      - hasDocuments: {count: 5}
+      - hasDocuments: {count: 2}
 
   - it: refuses a file that is a string
     template: templates/migration-job.yaml
@@ -119,19 +119,18 @@ tests:
       tenants.existingConfigMap: declared
       tenants.file: not even a map
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 1}
       - documentSelector: {path: kind, value: Job}
         equal:
           path: spec.template.spec.volumes[0].configMap.name
           value: declared
 
-  - it: makes the ConfigMap, the ServiceAccount and its Role as hooks before the Job
+  - it: makes the ConfigMap as a hook before the Job
     template: templates/apply.yaml
     set:
       tenants.file: {tenants: []}
     asserts:
-      - &earlier
-        documentSelector: {path: kind, value: ConfigMap}
+      - documentSelector: {path: kind, value: ConfigMap}
         equal:
           path: metadata.annotations
           value:
@@ -141,12 +140,6 @@ tests:
             helm.sh/hook: pre-install,pre-upgrade
             helm.sh/hook-weight: "-1"
             helm.sh/hook-delete-policy: before-hook-creation
-      - <<: *earlier
-        documentSelector: {path: kind, value: ServiceAccount}
-      - <<: *earlier
-        documentSelector: {path: kind, value: Role}
-      - <<: *earlier
-        documentSelector: {path: kind, value: RoleBinding}
       - documentSelector: {path: kind, value: Job}
         equal:
           path: metadata.annotations
@@ -158,37 +151,17 @@ tests:
             helm.sh/hook-weight: "1"
             helm.sh/hook-delete-policy: before-hook-creation
 
-  - it: lets the Job's ServiceAccount, and no other, get, create and patch Secrets of the namespace
+  - it: gives the Job no way into the Kubernetes API
     template: templates/apply.yaml
     set:
       tenants.file: {tenants: []}
+    documentSelector: {path: kind, value: Job}
     asserts:
-      - documentSelector: {path: kind, value: Role}
-        equal:
-          path: rules
-          value:
-            - {apiGroups: [""], resources: [secrets], verbs: [get, create, patch]}
-      - documentSelector: {path: kind, value: RoleBinding}
-        equal:
-          path: subjects
-          value:
-            - {kind: ServiceAccount, name: ae-auth-engine-apply, namespace: auth}
-      - documentSelector: {path: kind, value: RoleBinding}
-        equal:
-          path: roleRef
-          value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ae-auth-engine-apply}
-      - documentSelector: {path: kind, value: ServiceAccount}
-        equal:
-          path: automountServiceAccountToken
-          value: false
-      - documentSelector: {path: kind, value: Job}
-        equal:
+      - notExists:
           path: spec.template.spec.serviceAccountName
-          value: ae-auth-engine-apply
-      - documentSelector: {path: kind, value: Job}
-        equal:
+      - equal:
           path: spec.template.spec.automountServiceAccountToken
-          value: true
+          value: false
 
   - it: hands the Job the database URL, the Master Keys, the address and envFrom, and nothing else
     template: templates/apply.yaml
@@ -216,7 +189,7 @@ tests:
           path: spec.template.spec.containers[0].volumeMounts
           value: [{name: tenants, mountPath: /etc/auth-engine, readOnly: true}]
 
-  - it: keeps envFrom and the right to Secrets away from the pods of serve
+  - it: keeps envFrom away from the pods of serve
     template: templates/deployment.yaml
     set:
       tenants.file: {tenants: []}

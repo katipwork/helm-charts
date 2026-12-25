@@ -3,11 +3,9 @@
 {{- $name := printf "%s-apply" (include "auth-engine.fullname" .) }}
 {{/*
 `auth-engine apply` makes the Tenants match the file, in a Job after the one of
-migrate and before the pods change. What the Job needs that the release makes
-(the ConfigMap, and the ServiceAccount with its right to Secrets) are hooks of
-an earlier wave, so that the Job finds them on the first install too. Being
-hooks, they are not removed by helm uninstall, by an Argo CD prune or by
-emptying tenants.file.
+migrate and before the pods change. The ConfigMap is a hook of an earlier wave,
+so that the Job finds it on the first install too. Being hooks, neither is
+removed by helm uninstall, by an Argo CD prune or by emptying tenants.file.
 */}}
 {{- if not .Values.tenants.existingConfigMap }}
 apiVersion: v1
@@ -24,51 +22,6 @@ data:
     {{- include "auth-engine.tenantsFile" . | nindent 4 }}
 ---
 {{- end }}
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ $name }}
-  labels:
-    {{- include "auth-engine.labels" . | nindent 4 }}
-    app.kubernetes.io/component: apply
-  annotations:
-    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
-automountServiceAccountToken: false
----
-# apply writes the keys a file declares into Secrets of this namespace. A Role
-# cannot be limited to names that only the file knows.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $name }}
-  labels:
-    {{- include "auth-engine.labels" . | nindent 4 }}
-    app.kubernetes.io/component: apply
-  annotations:
-    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get, create, patch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $name }}
-  labels:
-    {{- include "auth-engine.labels" . | nindent 4 }}
-    app.kubernetes.io/component: apply
-  annotations:
-    {{- include "auth-engine.applyHook" "-1" | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $name }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ $name }}
-    namespace: {{ .Release.Namespace }}
----
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -95,8 +48,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ $name }}
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:

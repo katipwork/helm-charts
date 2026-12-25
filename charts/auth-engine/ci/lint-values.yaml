@@ -33,10 +33,6 @@ tenants:
     tenants:
       - handle: shop
         name: Shop
-        keys:
-          - name: backend
-            kind: secret
-            kubernetes_secret: {name: shop-auth-engine, key: AUTH_ENGINE_SECRET_KEY}
   envFrom:
     - secretRef:
         name: auth-engine-tenants
