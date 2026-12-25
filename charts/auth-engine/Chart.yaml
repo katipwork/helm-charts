@@ -4,8 +4,8 @@ description: A multi-tenant authentication service and OAuth2/OpenID Connect pro
 type: application
 # The chart has versions of its own. A release of auth-engine sets appVersion
 # to the image it made and moves the patch of version on.
-version: 0.1.3
-appVersion: "0.3.0"
+version: 0.1.4
+appVersion: "0.4.0"
 home: https://github.com/katipwork/helm-charts/tree/main/charts/auth-engine
 # GHCR links the package to the repository the first source names.
 sources:
