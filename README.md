@@ -48,7 +48,7 @@ spec:
   sources:
     - repoURL: ghcr.io/katipwork/charts   # no oci:// here
       chart: auth-engine
-      targetRevision: 0.1.2
+      targetRevision: 0.1.3
       helm:
         valueFiles:
           - $values/auth-engine/values.yaml
