@@ -1,0 +1,228 @@
+suite: the public listener
+templates:
+  - templates/deployment.yaml
+  - templates/service.yaml
+  - templates/extras.yaml
+set:
+  config.publicURL: https://auth.example.com
+  config.trustedProxies: []
+  secret.existingSecret: auth-engine
+  ingress.enabled: true
+  ingress.hosts:
+    - host: auth.example.com
+      paths:
+        - {path: /, pathType: Prefix}
+        - {path: /oauth2, pathType: Prefix}
+    - host: id.example.com
+      paths:
+        - {path: /, pathType: Prefix}
+release:
+  name: auth-engine
+tests:
+  - it: is off by default, with one Service, no port or variable of its own and the Ingress as it was
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: templates/service.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].ports
+          any: true
+          content: {name: public}
+        template: templates/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: AUTH_ENGINE_PUBLIC_LISTEN_ADDR}
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service
+          value: {name: auth-engine, port: {name: http}}
+        template: templates/extras.yaml
+        documentSelector: {path: kind, value: Ingress}
+
+  - it: opens the listener in the pods, on a named port
+    set:
+      publicListener.enabled: true
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_PUBLIC_LISTEN_ADDR, value: ":8081"}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: public, containerPort: 8081, protocol: TCP}
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: http
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket.port
+          value: http
+
+  - it: takes another port
+    set:
+      publicListener.enabled: true
+      publicListener.port: 8443
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ENGINE_PUBLIC_LISTEN_ADDR, value: ":8443"}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: public, containerPort: 8443, protocol: TCP}
+
+  - it: gives the listener a Service with its port alone, and leaves the other as it was
+    set:
+      publicListener.enabled: true
+    template: templates/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: auth-engine
+        documentIndex: 0
+      - equal:
+          path: spec.ports
+          value:
+            - {name: http, port: 80, targetPort: http, protocol: TCP}
+            - {name: metrics, port: 9090, targetPort: metrics, protocol: TCP}
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: auth-engine-public
+        documentIndex: 1
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        documentIndex: 1
+      - equal:
+          path: spec.ports
+          value:
+            - {name: public, port: 80, targetPort: public, protocol: TCP}
+        documentIndex: 1
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: auth-engine
+            app.kubernetes.io/instance: auth-engine
+        documentIndex: 1
+      - notExists:
+          path: metadata.annotations
+        documentIndex: 1
+
+  - it: gives that Service a type, a port and annotations of its own
+    set:
+      publicListener.enabled: true
+      publicListener.service.type: LoadBalancer
+      publicListener.service.port: 443
+      publicListener.service.annotations: {example.com/pool: public}
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        documentIndex: 0
+      - notExists:
+          path: metadata.annotations
+        documentIndex: 0
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+        documentIndex: 1
+      - equal:
+          path: spec.ports[0].port
+          value: 443
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations
+          value: {example.com/pool: public}
+        documentIndex: 1
+
+  - it: cuts a long name so that the public Service's stays legal
+    set:
+      publicListener.enabled: true
+      fullnameOverride: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefgh
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghij-a-public
+        documentIndex: 1
+
+  - it: leaves no double hyphen where the cut falls on one
+    set:
+      publicListener.enabled: true
+      fullnameOverride: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghijk-abc
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: abcdefghij-abcdefghij-abcdefghij-abcdefghij-abcdefghijk-public
+        documentIndex: 1
+
+  - it: leads every host and path of the Ingress to the public Service
+    set:
+      publicListener.enabled: true
+    template: templates/extras.yaml
+    documentSelector: {path: kind, value: Ingress}
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service
+          value: {name: auth-engine-public, port: {name: public}}
+      - equal:
+          path: spec.rules[0].http.paths[1].backend.service
+          value: {name: auth-engine-public, port: {name: public}}
+      - equal:
+          path: spec.rules[1].http.paths[0].backend.service
+          value: {name: auth-engine-public, port: {name: public}}
+
+  - it: refuses the API's port
+    set:
+      publicListener.enabled: true
+      publicListener.port: 8080
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: publicListener.port is 8080, the port of the API
+
+  - it: refuses the metrics' port
+    set:
+      publicListener.enabled: true
+      publicListener.port: 9100
+      metrics.port: 9100
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: publicListener.port and metrics.port are both 9100
+
+  - it: refuses 9090 with metrics off, where auth-engine still listens for them on 127.0.0.1
+    set:
+      publicListener.enabled: true
+      publicListener.port: 9090
+      metrics.enabled: false
+      metrics.port: 9100
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: publicListener.port is 9090.*metrics.enabled is false
+
+  - it: takes metrics.port for itself when metrics are off and it is not 9090
+    set:
+      publicListener.enabled: true
+      publicListener.port: 9100
+      metrics.enabled: false
+      metrics.port: 9100
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: public, containerPort: 9100, protocol: TCP}
+
+  - it: does not look at the port while the listener is off
+    set:
+      publicListener.port: 8080
+    template: templates/deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 1

@@ -1,6 +1,33 @@
 # auth-engine
 
-What the chart runs, its required values and an Argo CD example are in the [repository's README](https://github.com/katipwork/helm-charts#auth-engine); every value is in [`values.yaml`](values.yaml). This page is about declaring Tenants in a file.
+What the chart runs, its required values and an Argo CD example are in the [repository's README](https://github.com/katipwork/helm-charts#auth-engine); every value is in [`values.yaml`](values.yaml). This page is about [the public listener](#the-public-listener-publiclistener) and [declaring Tenants in a file](#declaring-tenants-tenants).
+
+## The public listener: `publicListener.*`
+
+The service's own listener serves the whole API, the Admin and the Management API included. `publicListener.enabled: true` opens a second one, for the internet: it serves the User API, the OAuth2 provider with its discovery document and JWKS, the callback of the Sign-in Providers, the forms of Browser Flows and `GET /v1/health`, and answers `404` for the Admin and the Management API. **It needs auth-engine 0.5.0 or newer**: an older `image.tag` ignores the setting and opens no such port.
+
+| Value | Default | What it is |
+|---|---|---|
+| `publicListener.enabled` | `false` | Opens the listener (`AUTH_ENGINE_PUBLIC_LISTEN_ADDR`) on a container port named `public`. |
+| `publicListener.port` | `8081` | That port. It may not be `8080` or `metrics.port` (`9090` while metrics are off). |
+| `publicListener.service.type`, `.port`, `.annotations` | `ClusterIP`, `80`, `{}` | The listener's own Service, `<release>-auth-engine-public`, which has this port alone. |
+
+(`<release>-auth-engine` stands for the chart's full name here, which is the release's name alone when that holds `auth-engine`. A long name is cut so that `-public` fits.)
+
+**The Service for the internet is `<release>-auth-engine-public`**, and `config.publicURL` has to be an address that arrives there. The chart's Ingress, every host and path of it, leads to it. Without an Ingress, lead your gateway to it, or make it `type: LoadBalancer`. The Service `<release>-auth-engine` goes on serving everything, so keep `service.type` one that stays inside the cluster. The probes and the metrics stay where they are.
+
+Before you turn it on for an install that runs already:
+
+- **With the chart's Ingress, a backend outside the cluster that used the Admin or the Management API through it gets `404` from then on**, and so do you at `config.publicURL`. Give such a backend another way in to `<release>-auth-engine` first. For a call by hand, forward a port:
+
+  ```sh
+  kubectl -n auth port-forward svc/auth-engine 8080:80
+  curl -sS http://127.0.0.1:8080/v1/management/tenants -H "Authorization: Bearer $INSTANCE_CREDENTIAL"
+  ```
+
+- The pods that run already have no port `public`. The Ingress moves as the Deployment starts to roll, so requests through it can fail until the first new pod is Ready.
+- A NetworkPolicy that lets your proxy reach the pods has to allow `publicListener.port` too.
+- **Take `AUTH_ENGINE_PUBLIC_LISTEN_ADDR` out of `extraEnv`** if you set it there, or the container has it twice. Server-side apply, which Helm 4 uses for a new install, refuses such a Deployment. Where it is accepted, the entry of `extraEnv` can hide the chart's, and with another port the public Service then leads to nothing. One from `extraEnvFrom` is overridden by the chart's. With `publicListener.enabled` off, a variable set by hand opens the listener as before, but the chart adds no port or Service for it and its Ingress stays on the whole API.
 
 ## Declaring Tenants: `tenants.*`
 
@@ -58,6 +85,8 @@ tenants:
 ## Keys and OAuth2 Clients
 
 The file holds configuration. Keys and OAuth2 Clients are made through auth-engine's API, once each, and their values are shown that once. Keep a Secret Key or a `client_secret` as you keep your other secrets: a Secret in your GitOps repository (encrypted with SOPS or Sealed Secrets), or one that External Secrets makes. Argo CD then shows it like any other resource, and puts it back with the same value when somebody deletes it.
+
+With [the public listener](#the-public-listener-publiclistener) on, `https://auth.example.com` answers `404` to these: forward a port as above and call `http://127.0.0.1:8080` instead.
 
 ```sh
 # The Tenant's id, by its handle.

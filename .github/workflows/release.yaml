@@ -29,13 +29,18 @@ jobs:
         with:
           version: v4.3.3
 
-      # A chart may keep values for these checks in ci/lint-values.yaml.
+      # A chart may keep values for these checks in ci/lint-values.yaml, and
+      # beside it files named ci/lint-values-*.yaml. Lint and Schemas check the
+      # chart with the first, and once more with each of the others laid over it.
       - name: Lint
         run: |
           for chart in charts/*/; do
             values=()
             [ -f "$chart/ci/lint-values.yaml" ] && values=(-f "$chart/ci/lint-values.yaml")
-            helm lint --strict "$chart" "${values[@]}"
+            for more in "" "$chart"ci/lint-values-*.yaml; do
+              [ -z "$more" ] || [ -f "$more" ] || continue
+              helm lint --strict "$chart" "${values[@]}" ${more:+-f "$more"}
+            done
           done
 
       # As the runner's user, so that snapshots can be written into the
@@ -52,10 +57,13 @@ jobs:
           for chart in charts/*/; do
             values=()
             [ -f "$chart/ci/lint-values.yaml" ] && values=(-f "$chart/ci/lint-values.yaml")
-            helm template check "$chart" "${values[@]}" |
-              docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary \
-                -schema-location default \
-                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+            for more in "" "$chart"ci/lint-values-*.yaml; do
+              [ -z "$more" ] || [ -f "$more" ] || continue
+              helm template check "$chart" "${values[@]}" ${more:+-f "$more"} |
+                docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+            done
           done
 
   release:

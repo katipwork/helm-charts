@@ -1,0 +1,3 @@
+# Laid over lint-values.yaml, to check the chart with the public listener on.
+publicListener:
+  enabled: true

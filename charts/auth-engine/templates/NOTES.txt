@@ -11,6 +11,14 @@ The declared Tenants were applied by the Job {{ include "auth-engine.fullname" .
 
 Health:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "auth-engine.fullname" . }} 8080:{{ .Values.service.port }}
          curl http://127.0.0.1:8080/v1/health
+{{- if .Values.publicListener.enabled }}
+
+For the internet: the Service {{ include "auth-engine.publicServiceName" . }} (port {{ .Values.publicListener.service.port }}), which answers 404 for the Admin and
+the Management API.{{ if .Values.ingress.enabled }} The chart's Ingress leads to it.{{ end }}{{ if .Values.config.publicURL }} config.publicURL
+({{ .Values.config.publicURL }}) has to be an address that arrives there.{{ else }} Once you set config.publicURL, it has to
+be an address that arrives there.{{ end }}
+Inside the cluster only: the Service {{ include "auth-engine.fullname" . }}, which serves the whole API.
+{{- end }}
 {{- if eq (len .Values.config.trustedProxies) 0 }}
 
 config.trustedProxies is empty: every request's client address is the connection's. Behind an

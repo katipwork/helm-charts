@@ -51,7 +51,8 @@ config:
   # REQUIRED. The address the service is reached at, such as
   # https://auth.example.com. It is the base of every Tenant's OAuth2 issuer and
   # of the callback Sign-in Providers return to. Set it to "" on purpose to run
-  # without either.
+  # without either. With publicListener.enabled, it has to be an address that
+  # arrives at the public listener.
   publicURL: null
   # REQUIRED. The networks of the proxies in front of the service (the pods of
   # your ingress controller or gateway, or your load balancer), whose
@@ -138,6 +139,25 @@ service:
   port: 80
   annotations: {}
 
+# A second listener, for the internet: it serves what browsers and applications
+# need (the User API, the OAuth2 provider with discovery and JWKS, the callback
+# of the Sign-in Providers, the forms of Browser Flows and /v1/health) and
+# answers 404 for the Admin and the Management API. The listener of `service`
+# goes on serving everything, so keep that one inside the cluster. Turned on,
+# the listener gets a Service of its own, <fullname>-public, and the chart's
+# Ingress leads to that one. Needs auth-engine 0.5.0 or newer: an older image
+# opens no such port. See the chart's README.
+publicListener:
+  enabled: false
+  # The port of the container, which may not be the API's (8080) or the metrics'
+  # (metrics.port, or 9090 while metrics are off).
+  port: 8081
+  # The Service of the public listener. It has this listener's port alone.
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
 # Prometheus metrics at /metrics on their own port. The service listens for
 # them on 127.0.0.1 unless told otherwise, so this also makes it listen on all
 # addresses of the pod.
@@ -150,6 +170,8 @@ metrics:
     scrapeTimeout: ""
     labels: {}
 
+# Leads to the Service of `service`, or with publicListener.enabled to the one
+# of the public listener.
 ingress:
   enabled: false
   className: ""

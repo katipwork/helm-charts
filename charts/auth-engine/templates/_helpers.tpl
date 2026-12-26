@@ -15,6 +15,14 @@
 {{- end }}
 {{- end }}
 
+{{/*
+The name of the Service of the public listener. The full name is cut before the
+suffix is added, which a long name would otherwise lose.
+*/}}
+{{- define "auth-engine.publicServiceName" -}}
+{{- printf "%s-public" (include "auth-engine.fullname" . | trunc 56 | trimSuffix "-") }}
+{{- end }}
+
 {{- define "auth-engine.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "auth-engine.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -68,6 +76,19 @@ them would run, and be wrong in a way nobody sees until it matters.
 {{- $v := .Values.secret.values }}
 {{- if or (not $v.databaseURL) (not $v.masterKeys) (not $v.instanceCredential) }}
 {{- fail "name an existing Secret in secret.existingSecret, or give secret.values.databaseURL, masterKeys and instanceCredential" }}
+{{- end }}
+{{- end }}
+{{- if .Values.publicListener.enabled }}
+{{- $port := int .Values.publicListener.port }}
+{{- if eq $port 8080 }}
+{{- fail "publicListener.port is 8080, the port of the API: choose another" }}
+{{- end }}
+{{- if and .Values.metrics.enabled (eq $port (int .Values.metrics.port)) }}
+{{- fail (printf "publicListener.port and metrics.port are both %d: choose another for one of them" $port) }}
+{{- end }}
+{{/* With metrics off, auth-engine still serves them at 127.0.0.1:9090, whatever metrics.port says. */}}
+{{- if and (not .Values.metrics.enabled) (eq $port 9090) }}
+{{- fail "publicListener.port is 9090, where auth-engine still serves its metrics, on 127.0.0.1, while metrics.enabled is false: choose another" }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -143,6 +164,10 @@ helm.sh/hook-delete-policy: before-hook-creation
   value: {{ .Values.config.publicURL | quote }}
 - name: AUTH_ENGINE_TRUSTED_PROXIES
   value: {{ join "," .Values.config.trustedProxies | quote }}
+{{- if .Values.publicListener.enabled }}
+- name: AUTH_ENGINE_PUBLIC_LISTEN_ADDR
+  value: {{ printf ":%d" (int .Values.publicListener.port) | quote }}
+{{- end }}
 {{- if .Values.metrics.enabled }}
 - name: AUTH_ENGINE_OPS_LISTEN_ADDR
   value: {{ printf ":%d" (int .Values.metrics.port) | quote }}

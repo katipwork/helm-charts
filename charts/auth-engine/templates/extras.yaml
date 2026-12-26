@@ -104,9 +104,15 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
+                {{- if $.Values.publicListener.enabled }}
+                name: {{ include "auth-engine.publicServiceName" $ }}
+                port:
+                  name: public
+                {{- else }}
                 name: {{ include "auth-engine.fullname" $ }}
                 port:
                   name: http
+                {{- end }}
           {{- end }}
     {{- end }}
 {{- end }}

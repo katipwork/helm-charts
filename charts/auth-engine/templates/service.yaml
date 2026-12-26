@@ -23,3 +23,27 @@ spec:
       targetPort: metrics
       protocol: TCP
     {{- end }}
+{{- if .Values.publicListener.enabled }}
+---
+# The public listener, for the internet. It has no other port: a LoadBalancer of
+# this Service puts neither the full API nor the metrics there.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "auth-engine.publicServiceName" . }}
+  labels:
+    {{- include "auth-engine.labels" . | nindent 4 }}
+  {{- with .Values.publicListener.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.publicListener.service.type }}
+  selector:
+    {{- include "auth-engine.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: public
+      port: {{ .Values.publicListener.service.port }}
+      targetPort: public
+      protocol: TCP
+{{- end }}
