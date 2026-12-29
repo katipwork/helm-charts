@@ -61,7 +61,7 @@ them would run, and be wrong in a way nobody sees until it matters.
 */}}
 {{- define "auth-engine.validate" -}}
 {{- if kindIs "invalid" .Values.config.publicURL }}
-{{- fail "config.publicURL is required: the address the service is reached at, such as https://auth.example.com (set it to \"\" to run with no OAuth2 issuer and no Sign-in Providers)" }}
+{{- fail "config.publicURL is required: the address the service is reached at, such as https://auth.example.com (set it to \"\" to run with no OAuth2 issuer and no Sign-in Providers, but for Tenants with a public_url of their own)" }}
 {{- end }}
 {{- if kindIs "invalid" .Values.config.trustedProxies }}
 {{- fail "config.trustedProxies is required: the networks of the proxies in front of the service, such as [\"10.42.0.0/16\"] (set it to [] when nothing proxies the service)" }}

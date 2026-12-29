@@ -1,6 +1,6 @@
 # auth-engine
 
-What the chart runs, its required values and an Argo CD example are in the [repository's README](https://github.com/katipwork/helm-charts#auth-engine); every value is in [`values.yaml`](values.yaml). This page is about [the public listener](#the-public-listener-publiclistener) and [declaring Tenants in a file](#declaring-tenants-tenants).
+What the chart runs, its required values and an Argo CD example are in the [repository's README](https://github.com/katipwork/helm-charts#auth-engine); every value is in [`values.yaml`](values.yaml). This page is about [the public listener](#the-public-listener-publiclistener), [a Tenant's own address](#a-tenants-own-address-public_url) and [declaring Tenants in a file](#declaring-tenants-tenants).
 
 ## The public listener: `publicListener.*`
 
@@ -14,7 +14,7 @@ The service's own listener serves the whole API, the Admin and the Management AP
 
 (`<release>-auth-engine` stands for the chart's full name here, which is the release's name alone when that holds `auth-engine`. A long name is cut so that `-public` fits.)
 
-**The Service for the internet is `<release>-auth-engine-public`**, and `config.publicURL` has to be an address that arrives there. The chart's Ingress, every host and path of it, leads to it. Without an Ingress, lead your gateway to it, or make it `type: LoadBalancer`. The Service `<release>-auth-engine` goes on serving everything, so keep `service.type` one that stays inside the cluster. The probes and the metrics stay where they are.
+**The Service for the internet is `<release>-auth-engine-public`**, and `config.publicURL` has to be an address that arrives there, as does [a Tenant's own `public_url`](#a-tenants-own-address-public_url). The chart's Ingress, every host and path of it, leads to it. Without an Ingress, lead your gateway to it, or make it `type: LoadBalancer`. The Service `<release>-auth-engine` goes on serving everything, so keep `service.type` one that stays inside the cluster. The probes and the metrics stay where they are.
 
 Before you turn it on for an install that runs already:
 
@@ -28,6 +28,51 @@ Before you turn it on for an install that runs already:
 - The pods that run already have no port `public`. The Ingress moves as the Deployment starts to roll, so requests through it can fail until the first new pod is Ready.
 - A NetworkPolicy that lets your proxy reach the pods has to allow `publicListener.port` too.
 - **Take `AUTH_ENGINE_PUBLIC_LISTEN_ADDR` out of `extraEnv`** if you set it there, or the container has it twice. Server-side apply, which Helm 4 uses for a new install, refuses such a Deployment. Where it is accepted, the entry of `extraEnv` can hide the chart's, and with another port the public Service then leads to nothing. One from `extraEnvFrom` is overridden by the chart's. With `publicListener.enabled` off, a variable set by hand opens the listener as before, but the chart adds no port or Service for it and its Ingress stays on the whole API.
+
+## A Tenant's own address: `public_url`
+
+A Tenant's OAuth2 issuer and the callback of its Sign-in Providers are built from `config.publicURL`. **From auth-engine 0.8.0** a Tenant may set an address of its own, `public_url`, in its configuration: through the API, or under `configuration` in [`tenants.file`](#declaring-tenants-tenants). One setting moves both. With `public_url: https://ops.example.com`:
+
+- the callback is `https://ops.example.com/v1/social-sign-ins/callback`,
+- the issuer is `https://ops.example.com/v1/tenants/<tenant id>`.
+
+A Tenant without it uses `config.publicURL`. A Tenant with it can use Sign-in Providers and the OAuth2 provider also where `config.publicURL` is `""`.
+
+`/v1/` of that host has to arrive at auth-engine. Either give the chart's Ingress a host with the path `/v1/`, covered by its TLS, or lead your own gateway to the Service of the public listener, where that is on. The chart does not add the host by itself. While the public listener is off, `/v1/` includes the Admin and the Management API.
+
+These values show the end state. Do not apply them all in one step:
+
+```yaml
+config:
+  publicURL: https://auth.example.com
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: auth.example.com
+      paths: [{path: /, pathType: Prefix}]
+    - host: ops.example.com
+      paths: [{path: /v1/, pathType: Prefix}]
+  tls:
+    - secretName: auth-example-com-tls
+      hosts: [auth.example.com]
+    - secretName: ops-example-com-tls
+      hosts: [ops.example.com]
+tenants:
+  file:
+    tenants:
+      - handle: ops
+        name: Ops
+        configuration:
+          public_url: https://ops.example.com
+```
+
+1. **Upgrade to 0.8.0 or newer, and wait until every pod runs it.** Do not add `public_url` to `tenants.file` in the commit that upgrades. `apply` runs before the pods change: pods of an older release do not know the setting and go on answering with `config.publicURL`, and an older `apply` refuses the unknown field.
+2. **Lead the host to auth-engine**, and register its callback at each of the Tenant's Sign-in Providers.
+3. **Then set `public_url`**, in a later commit. `apply` also runs before the Ingress changes, so a host added in the same commit does not arrive yet.
+4. **Give each OAuth2 application of the Tenant the new issuer.**
+
+A later change of `public_url`, or taking it away, moves the callback and the issuer again. Prepare it the same way: register the new callback first, and give each application the new issuer after.
 
 ## Declaring Tenants: `tenants.*`
 
@@ -101,7 +146,7 @@ curl -sS -X POST "https://auth.example.com/v1/management/tenants/$TENANT_ID/keys
 ## What the file says
 
 - **`handle`** names the Tenant for good: 1 to 63 lower-case letters, digits and hyphens, beginning with a letter and not ending with a hyphen. `name` may change.
-- **`configuration`** holds the fields of the API's `PATCH .../configuration`, under the same names and rules. A field you leave out is set to what a new Tenant has. A key with no value (`smtp:`) is refused.
+- **`configuration`** holds the fields of the API's `PATCH .../configuration`, under the same names and rules. A field you leave out is set to what a new Tenant has. A key with no value (`smtp:`) is refused. Before you add, change or remove `public_url`, read [A Tenant's own address](#a-tenants-own-address-public_url).
 - **Beside `configuration`, a Tenant may have** `sign_in_providers` (a map from the provider's name to the fields of the API's `PUT .../sign-in-providers/{name}`), `message_templates` (kind, then language, then `subject`, `text` and, if you want one, `html`), `traits_schema` (`schema` and `user_managed`) and `limits` (`sms_daily_cap` and `rate_limits`). **What you leave out is taken away**: a Sign-in Provider is removed, a Message Template goes back to the built-in words, a Tenant without `traits_schema` has no Traits Schema, and a limit goes back to its default.
 - **A secret is never written in the file**: each field that holds one takes `{env: NAME}`. A variable that is not set or is empty refuses the file.
 - **One file declares every managed Tenant**, so give two releases that share a database one file between them or none. A Tenant left out is unlocked and nothing of it is deleted. The API refuses to change the configuration of a Tenant that is in the file.

@@ -49,10 +49,12 @@ secret:
 
 config:
   # REQUIRED. The address the service is reached at, such as
-  # https://auth.example.com. It is the base of every Tenant's OAuth2 issuer and
-  # of the callback Sign-in Providers return to. Set it to "" on purpose to run
-  # without either. With publicListener.enabled, it has to be an address that
-  # arrives at the public listener.
+  # https://auth.example.com. It is the base of the OAuth2 issuer and of the
+  # callback Sign-in Providers return to, for every Tenant that sets no
+  # public_url of its own (auth-engine 0.8.0 or newer; see the chart's README).
+  # Set it to "" on purpose to run without either for those Tenants. With
+  # publicListener.enabled, it has to be an address that arrives at the public
+  # listener.
   publicURL: null
   # REQUIRED. The networks of the proxies in front of the service (the pods of
   # your ingress controller or gateway, or your load balancer), whose

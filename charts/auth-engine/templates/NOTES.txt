@@ -27,5 +27,6 @@ rate limit.
 {{- end }}
 {{- if eq .Values.config.publicURL "" }}
 
-config.publicURL is empty: no Tenant can turn on its OAuth2 provider, and Sign-in Providers cannot start.
+config.publicURL is empty: only a Tenant with a public_url of its own (auth-engine 0.8.0 or newer)
+can turn on its OAuth2 provider or start Sign-in Providers.
 {{- end }}
